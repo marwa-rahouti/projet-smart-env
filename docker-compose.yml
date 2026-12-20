@@ -1,0 +1,81 @@
+services:
+  # Broker MQTT securise (couche communication)
+  broker:
+    image: eclipse-mosquitto:2
+    container_name: iot_broker
+    env_file: .env
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mosquitto_passwd -b -c /tmp/pwfile "$$MQTT_USER" "$$MQTT_PASSWORD"
+        chown 1883:1883 /tmp/pwfile
+        chmod 0600 /tmp/pwfile
+        exec /docker-entrypoint.sh /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+    restart: unless-stopped
+
+  # Base de donnees MySQL (couche stockage)
+  db:
+    image: mysql:8.0
+    container_name: iot_mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    restart: unless-stopped
+
+  # Interface web pour consulter MySQL
+  phpmyadmin:
+    image: phpmyadmin
+    container_name: iot_pma
+    environment:
+      PMA_HOST: db
+    ports:
+      - "8081:80"
+    depends_on:
+      - db
+    restart: unless-stopped
+
+  # Plateforme de traitement et Dashboard 2.0
+  nodered:
+    build: ./node-red
+    container_name: iot_nodered
+    env_file: .env
+    ports:
+      - "1880:1880"
+    volumes:
+      - ./node-red/data:/data
+    depends_on:
+      - broker
+      - db
+    restart: unless-stopped
+
+  # Simulateur des 3 salles (capteurs et actionneurs)
+  objets:
+    build: ./objets
+    container_name: iot_objets
+    env_file: .env
+    depends_on:
+      - broker
+    restart: unless-stopped
+
+  # Passerelle Edge (filtrage et moyenne)
+  passerelle:
+    build: ./passerelle
+    container_name: iot_passerelle
+    env_file: .env
+    depends_on:
+      - broker
+    restart: unless-stopped
+
+# Volume persistant pour ne pas perdre les donnees au redemarrage
+volumes:
+  dbdata:
